@@ -1,0 +1,5 @@
+# Intel blobs are never committed - extract them from your own flash dump
+blobs/*.bin
+work/
+out/
+*.rom

@@ -1,0 +1,26 @@
+diff --git a/src/soc/intel/skylake/cpu.c b/src/soc/intel/skylake/cpu.c
+index 853ad684..833ee754 100644
+--- a/src/soc/intel/skylake/cpu.c
++++ b/src/soc/intel/skylake/cpu.c
+@@ -10,6 +10,7 @@
+ #include <cpu/intel/microcode.h>
+ #include <cpu/intel/speedstep.h>
+ #include <cpu/intel/turbo.h>
++#include <option.h>
+ #include <cpu/x86/name.h>
+ #include <cpu/intel/smm_reloc.h>
+ #include <intelblocks/cpulib.h>
+@@ -153,8 +154,11 @@ void soc_core_init(struct device *cpu)
+ 	/* Set energy policy */
+ 	set_energy_perf_bias(ENERGY_POLICY_NORMAL);
+ 
+-	/* Enable Turbo */
+-	enable_turbo();
++	/* Enable Turbo unless disabled in the setup menu */
++	if (get_uint_option("turbo_mode", 1))
++		enable_turbo();
++	else
++		disable_turbo();
+ }
+ 
+ static void per_cpu_smm_trigger(void)

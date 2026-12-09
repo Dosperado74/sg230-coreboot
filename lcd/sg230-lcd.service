@@ -1,0 +1,15 @@
+[Unit]
+Description=Sophos SG230 front LCD dashboard
+After=multi-user.target pve-cluster.service
+Wants=pve-cluster.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/sg230-lcd
+Restart=on-failure
+RestartSec=5
+Nice=10
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target
