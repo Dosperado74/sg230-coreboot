@@ -30,3 +30,20 @@ check_sg230_layout() {
 	[ "$base" -eq "$SG230_BIOS_BASE" ] && [ "$limit" -eq "$SG230_BIOS_LIMIT" ] ||
 		die "$img: BIOS region is $(printf '0x%x-0x%x' "$base" "$limit"), expected 0xa00000-0xffffff"
 }
+
+# check_me_present <image>: the ME region must start with an ME partition table ($FPT)
+check_me_present() {
+	local img=$1 base limit sig
+	read -r base limit < <(region_bounds "$img" 2)
+	sig=$(dd if="$img" bs=1 skip=$((base + 16)) count=4 status=none)
+	[ "$sig" = '$FPT' ] ||
+		die "$img: no Intel ME found at $(printf '0x%x' "$base") - is this really a full dump of YOUR chip?"
+}
+
+# check_bios_region <file>: 6 MiB and contains a coreboot FMAP
+check_bios_region() {
+	local f=$1
+	[ "$(stat -c %s "$f")" -eq $((SG230_BIOS_LIMIT - SG230_BIOS_BASE + 1)) ] ||
+		die "$f must be exactly 6 MiB (BIOS region only)"
+	grep -q "__FMAP__" "$f" || die "$f: no coreboot FMAP found - not a coreboot BIOS region"
+}

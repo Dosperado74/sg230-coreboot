@@ -7,6 +7,8 @@
 #        BIOS region and writes it with flashrom --ifd -i bios.
 #
 # External programmer / first install (stock AMI BIOS locks the chip):
+#   NEVER write the 6 MiB BIOS-region file directly with a programmer - it is not
+#   a chip image and the box will not boot. Build a full image first:
 #   ./flash.sh sg230r2-coreboot-bios.bin --from my_chip_dump.bin --out full.rom
 #     -> builds a full 16 MiB image from YOUR dump, write full.rom with the programmer.
 set -euo pipefail
@@ -23,9 +25,8 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
-BIOS_SIZE=$((SG230_BIOS_LIMIT - SG230_BIOS_BASE + 1))
 [ -f "$BIOS" ] || die "$BIOS not found"
-[ "$(stat -c %s "$BIOS")" -eq "$BIOS_SIZE" ] || die "$BIOS must be exactly 6 MiB (BIOS region)"
+check_bios_region "$BIOS"
 [ -f "$BIOS.sha256" ] && { (cd "$(dirname "$BIOS")" && sha256sum -c "$(basename "$BIOS").sha256") || die "checksum mismatch"; }
 
 splice() { # <base image> <output>
@@ -37,10 +38,12 @@ splice() { # <base image> <output>
 if [ -n "$FROM" ]; then
 	[ -n "$OUT" ] || die "--from needs --out"
 	check_sg230_layout "$FROM"
+	check_me_present "$FROM"
 	splice "$FROM" "$OUT"
 	sha256sum "$OUT"
 	echo "OK: $OUT = descriptor + ME from $FROM, BIOS region from $BIOS"
-	echo "Write it with your external programmer (W25Q128, 16 MiB)."
+	echo "Write $OUT (16 MiB, full chip) with your external programmer (W25Q128)."
+	echo "Never write the 6 MiB BIOS-region file directly to the chip."
 	exit 0
 fi
 
@@ -55,6 +58,7 @@ flashrom -p internal -r "$TMP/current.bin"
 cp "$TMP/current.bin" "./sg230-backup-$STAMP.bin"
 echo "   backup saved: ./sg230-backup-$STAMP.bin"
 check_sg230_layout "$TMP/current.bin"
+check_me_present "$TMP/current.bin"
 
 splice "$TMP/current.bin" "$TMP/new.bin"
 echo ">> Writing BIOS region ..."

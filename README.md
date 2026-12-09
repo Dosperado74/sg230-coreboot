@@ -39,17 +39,53 @@ running Proxmox VE or any other Linux on this network appliance.
 
 ## Download
 
-See [Releases](../../releases). A release contains **only the BIOS region** (6 MiB,
-`*-bios.bin`) and its checksum. The flash descriptor and the Intel ME are **not**
-distributed: they stay on your chip, or come from your own dump.
+See [Releases](../../releases). A release contains:
+
+| File | What it is |
+|---|---|
+| `sg230r2-coreboot-v4-BIOS-REGION-ONLY.bin` | **Only the BIOS region**, 6 MiB: coreboot + edk2 |
+| `…bin.sha256` | checksum |
+
+> [!CAUTION]
+> **This file is NOT a chip image. Never write it directly to the chip with a programmer
+> (TL866, CH341A, …).** The flash chip has 16 MiB; the file is only the last 6 MiB of it.
+> Written to address 0, it destroys the flash descriptor and the Intel ME, and the box
+> will not start any more. Always use one of the methods below.
+
+The flash chip is laid out like this:
+
+| Region | Address | Size | In the release? |
+|---|---|---|---|
+| Flash descriptor | `0x000000`–`0x000FFF` | 4 KiB | no, stays on your chip |
+| Intel ME | `0x001000`–`0x9FFFFF` | 10 MiB | no, may not be redistributed |
+| **BIOS** | **`0xA00000`–`0xFFFFFF`** | **6 MiB** | **yes** |
 
 ## Installing
 
-### First install: external programmer required
+Which method do you need?
 
-The stock AMI BIOS write-protects the BIOS region, so `flashrom -p internal` fails
-and **can leave the box unbootable**. The first install has to be done with an
-external programmer. The chip is a Winbond **W25Q128FV** (16 MiB, SOIC-8, 3.3 V).
+| Your box runs … | Method |
+|---|---|
+| coreboot from this project or from ulyssedu45/sg230 | [A: update from Linux](#a-update-from-linux-coreboot-already-installed) – no programmer |
+| the stock Sophos/AMI BIOS | [B](#b-first-install-with-linux-and-a-programmer) or [C](#c-first-install-with-xgpro-tl866-on-windows) – external programmer required |
+
+### A: Update from Linux (coreboot already installed)
+
+Boot a Linux live system on the box (e.g. SystemRescue, see "Serial console"), then as root:
+
+```
+./scripts/flash.sh sg230r2-coreboot-v4-BIOS-REGION-ONLY.bin
+```
+
+The script checks the file, backs up the whole chip to `sg230-backup-<date>.bin`, keeps
+descriptor and ME untouched and writes only the BIOS region
+(`flashrom -p internal --ifd -i bios`). Setup settings are reset to defaults.
+
+### First install: why a programmer, and how to connect it
+
+The stock AMI BIOS write-protects the BIOS region. `flashrom -p internal` fails there
+and **can leave the box unbootable**. The chip is a Winbond **W25Q128FV**
+(16 MiB, SOIC-8, 3.3 V).
 
 What worked here:
 
@@ -62,31 +98,40 @@ What did **not** work in-circuit with a SOIC clip:
   power supply: the chip answered at most once, then only `0x00`/`0xFF`. Applying 3.3 V
   also powers parts of the board, and the box tends to switch itself on.
 
-A CH341A with clip is also reported to work by the original port; not verified here yet.
+A CH341A with clip is reported to work by the original port; not verified here yet.
 Desoldering is the reliable way.
 
-Steps:
+**Before anything else:** read the original chip **at least twice**, compare both dumps
+(they must be identical) and keep this file safe. It is your only way back.
 
-1. Read the original chip **at least twice** and compare the dumps. Keep this file safe.
-2. Build a full image from your dump and the release:
-   ```
-   ./scripts/flash.sh sg230r2-coreboot-bios.bin --from my_chip_dump.bin --out full.rom
-   ```
-   This keeps your descriptor and ME and only replaces the BIOS region.
-3. Write `full.rom` with the programmer, verify, solder the chip back in.
+### B: First install with Linux and a programmer
 
-### Updates: internal, no programmer
-
-Once coreboot runs, the flash is no longer locked. Boot a Linux live system
-(e.g. SystemRescue; see "Serial console" for booting without a monitor) and run as root:
+Build a full 16 MiB image from **your own dump** plus the release file:
 
 ```
-./scripts/flash.sh sg230r2-coreboot-bios.bin
+./scripts/flash.sh sg230r2-coreboot-v4-BIOS-REGION-ONLY.bin --from my_chip_dump.bin --out full.rom
 ```
 
-The script backs up the whole chip first, keeps descriptor and ME untouched and
-writes only the BIOS region (`flashrom -p internal --ifd -i bios`).
-All setup settings are reset to defaults after flashing.
+The script refuses dumps without a valid descriptor or without an Intel ME. Write
+`full.rom` (16 MiB) with the programmer, verify, solder the chip back in.
+
+### C: First install with Xgpro (TL866) on Windows
+
+Same idea, done in the Xgpro buffer:
+
+1. Read the chip twice, compare, save the dump.
+2. **Load your full dump** (16 MiB) into the buffer.
+3. Load `sg230r2-coreboot-v4-BIOS-REGION-ONLY.bin` **a second time on top**, with these
+   settings in the load dialog:
+   - start address in the **buffer**: `A00000`
+   - **do not** clear the buffer before loading
+4. Check the buffer before writing:
+   - address `000010` shows `5A A5 F0 0F` (flash descriptor still there)
+   - address `A00000` is not all `FF`
+   - address `FFFFF0` starts with `E9`
+5. Write, verify, solder the chip back in.
+
+If any check in step 4 fails, **do not write**. Start again with step 2.
 
 ### Serial console
 
@@ -152,5 +197,12 @@ noch mit einem Raspberry Pi 4 (auch nicht mit externer 3,3-V-Versorgung) funktio
 Zuverlässig ging es nur, den Chip **auszulöten** und im TL866II Plus zu programmieren.
 Ob ein CH341A per Klemme geht, ist hier noch nicht getestet.
 
-**Updates** danach intern per `./scripts/flash.sh <bios.bin>`. Releases enthalten nur
+**Achtung:** Die Release-Datei `…BIOS-REGION-ONLY.bin` ist **kein Chip-Image**
+(6 statt 16 MB) und darf **nie direkt** mit einem Programmer geschrieben werden, sonst
+startet die Box nicht mehr. Für die Erstinstallation entweder
+`./scripts/flash.sh <datei> --from <eigener-dump> --out full.rom` (Linux) oder in Xgpro
+erst den eigenen Dump laden und die Datei dann an Pufferadresse `A00000` darüberladen
+(siehe Methode C oben).
+
+**Updates** danach intern per `./scripts/flash.sh <datei>`. Releases enthalten nur
 die BIOS-Region, kein Intel-ME.
