@@ -171,6 +171,13 @@ Repository layout:
   ends up above 4 GiB, which libgfxinit (32-bit) cannot reach: no picture on HDMI.
 - The fan curves follow the CPU temperature (PECI). On this passively cooled box
   only SYS_FAN is connected.
+- **Wake-on-LAN / RTC wake and the Super-I/O "Deep S5":** up to v4 the devicetree enabled
+  the NCT6779D Deep S5 mode (LDN 16h CR30 bit 0). It cuts the standby power in S5, so
+  neither WOL nor an RTC alarm could wake the box, only an AC power cycle. Since v5 Deep S5
+  follows the "Wake-on-LAN" setup option (WOL on = Deep S5 off), and the SMI handler
+  clears `PCIEXP_WAKE_DIS` right before S3/S5, because Linux sets it at boot.
+  With WOL off the box uses the least standby power, but then only an AC power cycle
+  starts it again.
 - Leave "Restore AC power after loss" off unless you want the box to start whenever
   power returns.
 

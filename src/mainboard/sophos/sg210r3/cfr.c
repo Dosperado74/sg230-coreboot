@@ -336,7 +336,9 @@ static const struct sm_object wake_on_lan = SM_DECLARE_BOOL({
 	.ui_name	= "Wake on LAN",
 	.ui_helptext	= "Allow the network ports to power the box on (from off/S5,"
 			  " S3, S4). The OS must arm the port too, e.g. Linux:"
-			  " ethtool -s <if> wol g. Disabling also blocks PCIe wake.",
+			  " ethtool -s <if> wol g. Disabling blocks PCIe wake and"
+			  " enables the SIO Deep S5 (lowest standby power): then"
+			  " only an AC power cycle turns the box back on.",
 	.default_value	= true,
 });
 
