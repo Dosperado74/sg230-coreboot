@@ -198,9 +198,12 @@ chip soc/intel/skylake
 				device pnp 2e.14 on			# Port 80 UART
 					drq 0xe4 = 0xa0
 				end
-				device pnp 2e.16 on 		# Deep sleep
-					drq 0x30 = 0x21
-				end
+				# Deep Sleep / ASSC (LDN 16h). CR30 bit 0 = Deep S5 enable: in S5
+				# the SIO cuts the system 3VSB, so neither RTC nor WoL can wake
+				# the box (only PSIN#, which the SG230 has no button for).
+				# CR30 is set at runtime from the "wake_on_lan" option, see
+				# sg230_set_deep_s5() in mainboard.c.
+				device pnp 2e.16 off end	# Deep sleep
 			end
 		end
 		device ref pmc on end
