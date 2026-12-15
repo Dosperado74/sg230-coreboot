@@ -9,7 +9,7 @@ running Proxmox VE or any other Linux on this network appliance.
 ## Features
 
 - **HDMI output works** (iGPU BAR kept below 4 GiB, so libgfxinit can reach it)
-- **Full-screen UEFI setup** with many options, stored in SMMSTORE:
+- **UEFI setup menu** with many options, stored in SMMSTORE (also usable over the serial console):
 
 | Menu | Options |
 |---|---|
