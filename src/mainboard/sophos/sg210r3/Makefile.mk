@@ -11,8 +11,6 @@ ramstage-y += fan.c
 ramstage-y += ramstage.c
 ramstage-y += uuid.c
 
-smm-y += smihandler.c
-
 ramstage-$(CONFIG_MAINBOARD_USE_LIBGFXINIT) += gma-mainboard.ads
 
 all-y += post.c

@@ -331,22 +331,10 @@ static const struct sm_object boot_beep = SM_DECLARE_BOOL({
 	.default_value	= CONFIG(BEEP_ON_BOOT),
 });
 
-static const struct sm_object wake_on_lan = SM_DECLARE_BOOL({
-	.opt_name	= "wake_on_lan",
-	.ui_name	= "Wake on LAN",
-	.ui_helptext	= "Allow the network ports to power the box on (from off/S5,"
-			  " S3, S4). The OS must arm the port too, e.g. Linux:"
-			  " ethtool -s <if> wol g. Disabling blocks PCIe wake and"
-			  " enables the SIO Deep S5 (lowest standby power): then"
-			  " only an AC power cycle turns the box back on.",
-	.default_value	= true,
-});
-
 static struct sm_obj_form power_form = {
 	.ui_name = "Power",
 	.obj_list = (const struct sm_object *[]) {
 		&power_on_after_fail,
-		&wake_on_lan,
 		&boot_beep,
 		NULL
 	},
