@@ -18,10 +18,9 @@ running Proxmox VE or any other Linux on this network appliance.
 | PCIe / SATA | ASPM, L1 substates, SATA aggressive link power management |
 | Fan Control | per header (SYS/CPU/AUX): OEM, silent, balanced, performance, full speed, fixed duty, custom 4-point curve |
 | Hardware Monitor | CPU temperature and fan speeds (read at boot) |
-| Power | state after power loss, Wake-on-LAN, boot beep |
+| Power | state after power loss, boot beep |
 | Console | debug level, serial console on/off |
 
-- **Wake-on-LAN** from S5 (the OS must arm the port, e.g. `ethtool -s <if> wol g`)
 - **Serial console** on the front micro-USB port (FTDI, 115200 8N1): coreboot log, edk2 setup, GRUB, Linux
 - **Front LCD dashboard** for Proxmox/Linux ([lcd/](lcd/)): CPU, RAM, network, fans, storage, Proxmox VE version; buttons and a power menu
 - Intel ME disabled via the HAP bit (if your descriptor has it set)
@@ -35,7 +34,7 @@ running Proxmox VE or any other Linux on this network appliance.
 | RAM | 2× DDR4 SO-DIMM |
 | Working | HDMI, SATA, USB, serial console, front LCD, internal reflashing, setup menu |
 | Detected | 6× I211, 2× I210 SFP, Flexiport 4× 10G (X710, link at PCIe Gen3 x8) |
-| Not yet verified on hardware | fan profiles, Wake-on-LAN, ASPM/C-state options |
+| Not yet verified on hardware | fan profiles, ASPM/C-state options |
 
 ## Download
 
@@ -171,13 +170,6 @@ Repository layout:
   ends up above 4 GiB, which libgfxinit (32-bit) cannot reach: no picture on HDMI.
 - The fan curves follow the CPU temperature (PECI). On this passively cooled box
   only SYS_FAN is connected.
-- **Wake-on-LAN / RTC wake and the Super-I/O "Deep S5":** up to v4 the devicetree enabled
-  the NCT6779D Deep S5 mode (LDN 16h CR30 bit 0). It cuts the standby power in S5, so
-  neither WOL nor an RTC alarm could wake the box, only an AC power cycle. Since v5 Deep S5
-  follows the "Wake-on-LAN" setup option (WOL on = Deep S5 off), and the SMI handler
-  clears `PCIEXP_WAKE_DIS` right before S3/S5, because Linux sets it at boot.
-  With WOL off the box uses the least standby power, but then only an AC power cycle
-  starts it again.
 - Leave "Restore AC power after loss" off unless you want the box to start whenever
   power returns.
 
@@ -196,7 +188,7 @@ is MIT licensed.
 ## Deutsch (Kurzfassung)
 
 coreboot 26.09 + edk2 für die Sophos SG230 Rev 2: HDMI funktioniert, großes Setup-Menü
-mit Lüftersteuerung und Stromsparoptionen, Wake-on-LAN, LCD-Dashboard für Proxmox.
+mit Lüftersteuerung und Stromsparoptionen, LCD-Dashboard für Proxmox.
 
 **Erstinstallation:** Das Original-AMI-BIOS sperrt den Flash, also wird ein externer
 Programmer gebraucht. Mit SOIC-Klemme am Board hat es hier weder mit dem TL866II Plus
