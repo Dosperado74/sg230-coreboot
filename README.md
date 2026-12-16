@@ -30,7 +30,7 @@ running Proxmox VE or any other Linux on this network appliance.
 | | |
 |---|---|
 | Board | Sophos SG230 Rev 2 (also covers SG210 Rev 3 / XG210 Rev 3 / XG230 Rev 2 via Kconfig, untested) |
-| Tested CPU | Pentium G4400 (i7-6700T expected to work) |
+| Tested CPUs | Pentium G4400, Core i7-6700T |
 | RAM | 2× DDR4 SO-DIMM |
 | Working | HDMI, SATA, USB, serial console, front LCD, internal reflashing, setup menu |
 | Detected | 6× I211, 2× I210 SFP, Flexiport 4× 10G (X710, link at PCIe Gen3 x8) |
