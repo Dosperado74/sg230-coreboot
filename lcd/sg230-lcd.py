@@ -23,6 +23,7 @@ Usage:
 import argparse
 import configparser
 import glob
+import json
 import os
 import re
 import select
@@ -34,7 +35,7 @@ import termios
 import time
 from collections import deque
 
-VERSION = "1.0"
+VERSION = "1.1"
 COLS, ROWS = 16, 2
 DEG = "\xdf"          # degree sign in the HD44780 A00 character ROM
 BLOCK = "\xff"        # full block in the HD44780 ROM
@@ -56,6 +57,9 @@ DEFAULT_CONF = {
     "key_esc": "3",
     "allow_power_menu": "yes",
     "glyphs": "yes",             # no -> plain ASCII if custom chars misbehave
+    "sync_peers": "",            # IPs of all nodes, same list everywhere; empty = off
+    "sync_mode": "mirror",       # mirror = same content, page = same page, own values
+    "sync_port": "5230",         # UDP
 }
 
 # ---------------------------------------------------------------- glyphs --
@@ -94,6 +98,10 @@ ASCII_FALLBACK = {
     "spark": {1: "_", 2: "_", 3: ".", 4: "-", 5: "-", 6: "=", 7: "#"},
     "fan":   {1: "*", 2: "T", 3: "P", 6: "v", 7: "^"},
 }
+
+
+def fan_glyphs(frame):
+    return {**GLYPHS_FAN, 1: FAN_FRAMES[frame % 4]}
 
 
 def glyph_kind(glyphs):
@@ -593,12 +601,139 @@ class SimLCD:
     def close(self):
         pass
 
+# ------------------------------------------------------------------ sync --
+
+
+class Sync:
+    """Keeps the displays of several nodes in step (UDP, one datagram per second).
+
+    The shared state (page, pinned, off) carries a version (counter, writer) and
+    the highest version wins, so a key press on any node takes effect on all of
+    them. Only the leader, the first reachable node of sync_peers, turns the
+    pages; it also sends its rendered page for sync_mode = mirror. When it goes
+    away the next node takes over. Menu, alarms and power actions are never
+    transmitted: they always concern the node they appear on.
+    """
+    PROTO = 1
+    BEAT = 0.9
+    TIMEOUT = 3.5
+
+    def __init__(self, conf):
+        self.peers = [p.strip() for p in conf["sync_peers"].split(",") if p.strip()]
+        self.port = int(conf["sync_port"])
+        mode = conf["sync_mode"].strip().lower()
+        if mode not in ("mirror", "page"):
+            raise SystemExit(f"sync_mode = {mode}: use mirror or page")
+        self.mirror = mode == "mirror"
+        self.sock = None
+        self.me = None               # index of this node in peers
+        self.seen = {}               # peer index -> time of its last packet
+        self.ver = (0, -1)
+        self.frame = None            # (version, glyphs, lines) from the leader
+        self.last_tx = 0.0
+        self.retry_t = 0.0
+        self.warned = False
+
+    def open(self):
+        """Bind to the address of the list that is ours; retried until it is up."""
+        now = time.monotonic()
+        if self.sock or now < self.retry_t:
+            return
+        self.retry_t = now + 5
+        for i, ip in enumerate(self.peers):
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                s.bind((ip, self.port))
+            except OSError:
+                s.close()
+                continue
+            s.setblocking(False)
+            self.sock, self.me = s, i
+            print(f"sync: {ip}:{self.port}, node {i + 1} of {len(self.peers)}", flush=True)
+            return
+        if not self.warned:
+            self.warned = True
+            print("sync: no address of sync_peers is available on this node (yet), "
+                  "running unsynchronised", file=sys.stderr, flush=True)
+
+    def leader(self):
+        now = time.monotonic()
+        alive = [i for i, t in self.seen.items() if now - t < self.TIMEOUT]
+        return min(alive + [self.me]) if self.me is not None else None
+
+    def is_leader(self):
+        return self.leader() == self.me
+
+    def commit(self):
+        """This node changed the shared state; it is sent with the next frame."""
+        self.ver = (self.ver[0] + 1, -1 if self.me is None else self.me)
+        self.last_tx = 0.0
+
+    def send(self, msg):
+        if not self.sock:
+            return
+        self.last_tx = time.monotonic()
+        data = json.dumps({"v": self.PROTO, **msg}).encode()
+        for i, ip in enumerate(self.peers):
+            if i != self.me:
+                try:
+                    self.sock.sendto(data, (ip, self.port))
+                except OSError:
+                    pass             # peer or link down, the next beat retries
+
+    def recv(self, timeout):
+        """Wait up to timeout for packets, return [(peer index, message)]."""
+        self.open()
+        if not self.sock:
+            time.sleep(timeout)
+            return []
+        res = []
+        if select.select([self.sock], [], [], timeout)[0]:
+            for _ in range(64):
+                try:
+                    data, addr = self.sock.recvfrom(2048)
+                except OSError:
+                    break
+                if addr[0] not in self.peers or addr[0] == self.peers[self.me]:
+                    continue
+                msg = self.parse(data)
+                if msg:
+                    res.append((self.peers.index(addr[0]), msg))
+        return res
+
+    @classmethod
+    def parse(cls, data):
+        """Decode and validate a datagram, None if it is not usable."""
+        try:
+            d = json.loads(data)
+            if d["v"] != cls.PROTO:
+                return None
+            if d.get("bye"):
+                return {"bye": True}
+            msg = {"ver": (int(d["ver"][0]), int(d["ver"][1])), "page": str(d["page"]),
+                   "pin": bool(d["pin"]), "off": bool(d["off"]), "wake": bool(d["wake"]),
+                   "frame": None}
+            if d.get("frame"):
+                kind, anim, lines = d["frame"]
+                glyphs = {"bars": GLYPHS_BARS, "spark": GLYPHS_SPARK,
+                          "fan": fan_glyphs(int(anim))}[kind]
+                msg["frame"] = (glyphs, [str(lines[0]), str(lines[1])])
+            return msg
+        except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+            return None
+
+    def close(self):
+        if self.sock:
+            self.send({"bye": True})
+            self.sock.close()
+            self.sock = None
+
 # ----------------------------------------------------------------- pages --
 
 
 class Dashboard:
-    def __init__(self, lcd, m, conf):
-        self.lcd, self.m, self.conf = lcd, m, conf
+    def __init__(self, lcd, m, conf, sync=None):
+        self.lcd, self.m, self.conf, self.sync = lcd, m, conf, sync
         self.pages = [p.strip() for p in conf["pages"].split(",") if p.strip()]
         self.idx = 0
         self.page_t = time.monotonic()
@@ -608,6 +743,7 @@ class Dashboard:
         self.menu_sel = 0
         self.confirm = None
         self.wake_until = 0
+        self.key_wake = False        # last shared change came from a key
         self.alarm_blink = False
         self.force_off = False
 
@@ -676,9 +812,7 @@ class Dashboard:
         m = self.m
         fans = m.fans()
         t = m.cpu_temp()
-        g = dict(GLYPHS_FAN)
-        spinning = any(v > 0 for v in fans.values())
-        g[1] = FAN_FRAMES[self.fan_frame % 4 if spinning else 0]
+        g = fan_glyphs(self.fan_frame if any(v > 0 for v in fans.values()) else 0)
         if not fans:
             return g, ["\x01 Fans: n/a", "modprobe nct6775"]
         pwm = m.fan_pwm()
@@ -712,7 +846,8 @@ class Dashboard:
         free = f"{si_bytes(tot - used)}B frei von {si_bytes(tot)}B"
         if len(free) > COLS:
             free = f"{si_bytes(tot - used)} frei/{si_bytes(tot)}"[:COLS]
-        return GLYPHS_BARS, [l1, io if int(time.monotonic() / 3) % 2 else free]
+        # wall clock, so that synchronised nodes alternate together
+        return GLYPHS_BARS, [l1, io if int(time.time() / 3) % 2 else free]
 
     def p_system(self):
         m = self.m
@@ -751,6 +886,13 @@ class Dashboard:
         return [(">" + sel)[:COLS], (" " + nxt)[:COLS]]
 
     def key(self, name, long_press=False):
+        before = self._shared()
+        self._key(name, long_press)
+        if self.sync and (not self.menu or self._shared() != before):
+            self.key_wake = not self.force_off
+            self.sync.commit()
+
+    def _key(self, name, long_press):
         self.wake_until = time.monotonic() + 30
         if self.menu:
             if self.confirm:
@@ -808,16 +950,92 @@ class Dashboard:
         h = time.localtime().tm_hour
         return (a <= h < b) if a < b else (h >= a or h < b)
 
+    # ---- synchronisation with the other nodes
+    def _shared(self):
+        return self.pages[self.idx], self.pinned, self.force_off
+
+    def _sync_frame(self, now):
+        """Do this node's part and return what to show (None = keep the display)."""
+        s = self.sync
+        leader = s.is_leader()
+        if leader and self._advance(now):
+            self.key_wake = False
+            s.commit()
+        if leader or not s.mirror:
+            out = self._content()
+        else:
+            out = s.frame[1:] if s.frame and s.frame[0] == s.ver else None
+        if leader or now - s.last_tx >= s.BEAT:
+            page, pin, off = self._shared()
+            msg = {"ver": s.ver, "page": page, "pin": pin, "off": off,
+                   "wake": self.key_wake}
+            if leader:
+                glyphs, lines = out
+                kind = glyph_kind(glyphs)
+                anim = FAN_FRAMES.index(glyphs[1]) if kind == "fan" else 0
+                msg["frame"] = [kind, anim, lines]
+            s.send(msg)              # before the slow LCD write
+        return out
+
+    def sync_wait(self, timeout):
+        """Sleep, but wake up early (True) when a peer requires a new frame."""
+        s = self.sync
+        redraw = False
+        for peer, msg in s.recv(timeout):
+            now = time.monotonic()
+            if msg.get("bye"):
+                s.seen.pop(peer, None)
+                continue
+            s.seen[peer] = now
+            if msg["ver"] > s.ver:
+                s.ver = msg["ver"]
+                self.pinned, self.force_off = msg["pin"], msg["off"]
+                self.key_wake = msg["wake"]
+                if self.key_wake:
+                    self.wake_until = now + 30
+                elif self.force_off:
+                    self.wake_until = 0
+                if msg["page"] in self.pages and msg["page"] != self.pages[self.idx]:
+                    self.idx = self.pages.index(msg["page"])
+                    self.page_t = now
+                redraw = True
+            elif msg["ver"] < s.ver:
+                s.last_tx = 0.0      # peer is behind (e.g. just started): tell it
+                redraw = True
+            if msg["frame"] and peer == s.leader():
+                s.frame = (msg["ver"],) + msg["frame"]
+                redraw = redraw or s.mirror
+        return redraw
+
     # ---- frame
+    def _advance(self, now):
+        if self.pinned or now - self.page_t < float(self.conf["page_seconds"]):
+            return False
+        self.idx = (self.idx + 1) % len(self.pages)
+        self.page_t = now
+        return True
+
+    def _content(self):
+        name = self.pages[self.idx]
+        fn = getattr(self, "p_" + name, None)
+        glyphs, lines = fn() if fn else (GLYPHS_BARS, [f"? page {name}", ""])
+        if self.pinned:
+            lines = [fit(lines[0])[:COLS - 1] + "*", lines[1]]
+        return glyphs, lines
+
     def frame(self):
         now = time.monotonic()
+        out = self._sync_frame(now) if self.sync else None
         if self.force_off:
+            self.lcd.power(False)
             return
         if self.night() and now > self.wake_until:
             self.lcd.power(False)
             return
         self.lcd.power(True)
 
+        if self.menu and now > self.wake_until:
+            self.menu = self.confirm = None        # forgotten menu, 30 s without a key
         if self.menu:
             self.lcd.load_glyphs(GLYPHS_BARS)
             self.lcd.show(self.menu_lines())
@@ -830,20 +1048,12 @@ class Dashboard:
             self.lcd.show(al if self.alarm_blink else ["", ""])
             return
 
-        if not self.pinned and now - self.page_t >= float(self.conf["page_seconds"]):
-            self.idx = (self.idx + 1) % len(self.pages)
-            self.page_t = now
-        name = self.pages[self.idx]
-        fn = getattr(self, "p_" + name, None)
-        if not fn:
-            glyphs, lines = GLYPHS_BARS, [f"? page {name}", ""]
-        else:
-            glyphs, lines = fn()
-        if self.pinned:
-            l0 = fit(lines[0])
-            lines = [l0[:COLS - 1] + "*", lines[1]]
-        self.lcd.load_glyphs(glyphs)
-        self.lcd.show(lines)
+        if not self.sync:
+            self._advance(now)
+            out = self._content()
+        if out:
+            self.lcd.load_glyphs(out[0])
+            self.lcd.show(out[1])
 
 # ------------------------------------------------------------------ main --
 
@@ -909,9 +1119,10 @@ def main():
     signal.signal(signal.SIGTERM, _sig)
     signal.signal(signal.SIGINT, _sig)
 
+    sync = Sync(conf) if conf["sync_peers"].strip() else None
     m = Metrics(conf)
     splash(lcd, m)
-    dash = Dashboard(lcd, m, conf)
+    dash = Dashboard(lcd, m, conf, sync)
     keymap = {int(conf[f"key_{n}"]): n for n in ("enter", "up", "down", "esc")}
 
     last_sample = 0.0
@@ -944,8 +1155,14 @@ def main():
                     dash.key(name, long_press=held >= 1.2)
                     dash.frame()
             prev_keys = k
-        time.sleep(0.15 if not args.sim else 0.25)
+        pause = 0.15 if not args.sim else 0.25
+        if not sync:
+            time.sleep(pause)
+        elif dash.sync_wait(pause):
+            dash.frame()
 
+    if sync:
+        sync.close()
     try:
         state = ""
         try:

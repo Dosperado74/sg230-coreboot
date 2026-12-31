@@ -1,5 +1,6 @@
 #!/bin/sh
 # Installer fuer sg230-lcd (als root auf dem Proxmox-Host ausfuehren)
+# Aufruf: sh install.sh [IP1,IP2,IP3]   mit IPs: Displays dieser Nodes synchronisieren
 set -e
 cd "$(dirname "$0")"
 
@@ -8,6 +9,13 @@ install -m 0755 sg230-lcd.py /usr/local/bin/sg230-lcd
 # Update: neue Seite "memory" in bestehende Konfiguration aufnehmen
 if ! grep -q "^pages.*memory" /etc/sg230-lcd.conf; then
     sed -i 's/^pages = overview,/pages = overview,memory,/' /etc/sg230-lcd.conf
+fi
+# Update: Cluster-Abschnitt in bestehende Konfiguration aufnehmen
+if ! grep -q "^sync_peers" /etc/sg230-lcd.conf; then
+    { echo; sed -n '/^# Cluster:/,$p' sg230-lcd.conf; } >> /etc/sg230-lcd.conf
+fi
+if [ -n "$1" ]; then
+    sed -i "s/^sync_peers.*/sync_peers = $1/" /etc/sg230-lcd.conf
 fi
 install -m 0644 sg230-lcd.service /etc/systemd/system/sg230-lcd.service
 
